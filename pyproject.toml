@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kotbc"
+version = "0.2.0"
+description = "A PGN-trained chess value network and search engine"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "chess==1.10.0",
+    "numpy>=1.24",
+    "torch>=2.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+directml = [
+    "torch-directml; sys_platform == 'win32'",
+]
+
+[project.scripts]
+kotbc = "chess_ai.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["chess_ai*"]

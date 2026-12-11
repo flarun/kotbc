@@ -1,56 +1,37 @@
+"""Backward-compatible module entry point for interactive play."""
+
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
 import chess
-import torch
-import os
-from train import ChessModel, board_to_array
+from torch import nn
 
-def choose_black_move(board, model):
-    best_move = None
-    best_value = float('inf')
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-    with torch.no_grad():
-        for move in board.legal_moves:
-            board.push(move)
-            x = torch.tensor([board_to_array(board)], dtype=torch.float32)
-            value = model(x).item()
-            board.pop()
+from chess_ai.cli import main as cli_main
+from chess_ai.encoding import board_to_array
+from chess_ai.model import ChessModel, load_model
+from chess_ai.search import choose_move
 
-            if value < best_value:
-                best_move = move
-                best_value = value
+__all__ = [
+    "ChessModel",
+    "board_to_array",
+    "choose_black_move",
+    "choose_move",
+    "load_model",
+]
 
-    return best_move
+
+def choose_black_move(board: chess.Board, model: nn.Module) -> chess.Move | None:
+    """Compatibility wrapper; search always evaluates from the current side's view."""
+    return choose_move(board, model)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    return cli_main(["play", *(sys.argv[1:] if argv is None else argv)])
 
 
 if __name__ == "__main__":
-    # --- SETUP ---
-    MODEL_FILENAME = "YOUR_NEW_MODEL_NAME.pth" # Update this after training!
-    model_path = os.path.join("models", MODEL_FILENAME)
-
-    model = ChessModel()
-    model.load_state_dict(torch.load(model_path, weights_only=True))
-    model.eval()
-    # -------------
-
-    board = chess.Board()
-
-    while not board.is_game_over():
-        print(board)
-        print("-" * 20)
-
-        if board.turn == chess.WHITE:
-            move_str = input("Enter your move in algebraic notation (e.g., e4, Nf3) or UCI (e.g., e2e4): ")
-            try:
-                move = board.parse_san(move_str)
-            except ValueError:
-                try:
-                    move = chess.Move.from_uci(move_str)
-                except ValueError:
-                    print("Invalid move. Try again.")
-                    continue
-            board.push(move)
-        else:
-            best_move = choose_black_move(board, model)
-            print(f"AI plays: {best_move}")
-            board.push(best_move)
-
-    print(f"Game over: {board.result()}")
+    raise SystemExit(main())

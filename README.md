@@ -2,127 +2,122 @@
   <img src="logo.jpg" alt="kotbc - King of the Bell Curve" width="350"/>
 </div>
 
-A PyTorch-based Value-Network Chess AI trained on standard PGN game datasets. The engine learns board evaluation directly from master game outcomes and performs real-time shallow search to choose optimal moves.
+# KOTBC
 
----
+KOTBC is a compact chess-AI research project. It trains a PyTorch value network from PGN game results and uses that network as the leaf evaluator in legal-move alpha-beta search. It is an educational prototype, not a competitive chess engine.
 
-## 1. System Architecture & Technical Specifications
+## Architecture
 
-### Board Representation (Tensor Encoding)
+- `chess_ai/encoding.py` encodes a board as 18 rank-major 8×8 planes:
+  - 12 planes for six piece types: signed ownership (`+1` Black, `-1` White) and occupancy.
+  - One constant plane for side to move (`+1` White, `-1` Black).
+  - Four constant planes for each color's king- and queen-side castling rights.
+  - One plane marking the en-passant target square.
+- `chess_ai/model.py` contains a 1,152 → 256 → 1 fully connected value network. Its hidden layer uses sigmoid activation; its output is a logit for White's game-result value. Training uses `BCEWithLogitsLoss` with win/draw/loss targets of `1.0`, `0.5`, and `0.0`.
+- `chess_ai/data.py` streams PGN games and positions, adds each game's final position, shuffles training samples through a bounded buffer, and assigns whole games deterministically to train or validation splits so positions from one game do not leak across both.
+- `chess_ai/search.py` provides negamax alpha-beta search with capture ordering and a bounded quiescence search. Terminal results are scored exactly, and neural evaluations are converted to the side-to-move perspective.
+- `chess_ai/cli.py` provides training, interactive play, and color-balanced Stockfish benchmarking.
 
-The board state is encoded into a 12 × 8 × 8 binary/signed feature tensor (768 total inputs) via board_to_array():
+Current limitations: the network is a small MLP, not a policy/value or residual CNN; training uses final game results at every position; there is no self-play, MCTS, opening book, Elo harness, or repeated-position feature plane. These are potential follow-on experiments, not implemented features.
 
-- Channels 0–11: Allocated in pairs across piece types (P, N, B, R, Q, K).
-  - Channel 2k (Sign / Ownership): +1.0 for Black pieces, -1.0 for White pieces.
-  - Channel 2k + 1 (Occupancy Mask): +1.0 if a piece of that type is present on the square, 0.0 otherwise.
+## Install
 
-### Neural Network Architecture (ChessModel)
+Use Python 3.10 or newer and install from the repository root:
 
-- Input Layer: 768 flattened inputs (12 x 8 x 8).
-- Hidden Layer 1: Fully connected linear transformation 768 -> 256 followed by Sigmoid activation.
-- Output Layer: Linear projection 256 -> 1 representing the unnormalized logit of White's win probability.
-- Loss Function: nn.BCEWithLogitsLoss() against ground-truth labels:
-  - White Win (1-0): 1.0
-  - Draw (1/2-1/2): 0.5
-  - Black Win (0-1): 0.0
-
-### Inference & Move Selection
-
-During inference (play.py and play_stockfish.py), the model acts as an evaluation heuristic inside a 1-ply search:
-
-1. All legal candidate moves are generated via python-chess.
-2. Each hypothetical post-move board state is pushed to the board, converted to a tensor, and evaluated under torch.no_grad().
-3. The engine selects the move maximizing the state evaluation score.
-
----
-
-## 2. Environment Setup (Windows 11 + AMD / DirectML)
-
-This project uses Python 3.12 and Microsoft DirectML to provide native DirectX 12 hardware acceleration across non-NVIDIA GPUs (e.g., AMD Radeon GPUs on Windows Boot Camp).
-
-### Step-by-Step Installation
-
-1. Open Anaconda Prompt and create the environment:
-   conda create -n kotbc python=3.12 -y
-   conda activate kotbc
-
-2. Install dependencies:
-   pip install -r requirements.txt
-
-3. Verify hardware acceleration:
-   python -c "import torch_directml; d = torch_directml.device(); print('Using Device:', torch_directml.device_name(d.index))"
-
----
-
-## 3. Dataset Preparation
-
-The training loader parses standard .pgn files recursively and extracts board states from all mainline moves.
-
-1. Download master game collections in .pgn format (e.g., from Lichess Open Database).
-2. Place your raw .pgn files inside the chess_ai/data/ directory:
-   kotbc/
-   └── chess_ai/
-   └── data/
-   ├── lichess_elite_2023.pgn
-   └── tournament_games.pgn
-
-Note: Games missing a definitive result header (\*) are automatically ignored during parsing.
-
----
-
-## 4. Training
-
-Navigate to the chess_ai/ directory:
-cd chess_ai
-
-Execute train.py with positional arguments:
-python train.py <data_folder> <epochs> <batch_size> <learning_rate>
-
-### Example Run
-
-python train.py data/ 100 64 0.001
-
-- Device Placement: Tensors and model weights are automatically mapped to the DirectML accelerator (torch_directml.device()).
-- Model Serialization: When training completes, the model weights are transferred back to CPU memory and saved into chess*ai/models/ using the following naming schema:
-  models/kotbc_DATA{data_folder}\_E{epochs}\_BS{batch_size}\_LR{learning_rate}*{DD_MM_YYYY_HH_MM_SS}.pth
-
----
-
-## 5. Evaluation & Gameplay
-
-### A. Human vs. AI (play.py)
-
-1. Open chess_ai/play.py and set MODEL_FILENAME to your saved checkpoint:
-   MODEL_FILENAME = "kotbc_DATAdata_E100_BS64_LR0.001_18_08_2026_21_30_00.pth"
-2. Run the interactive terminal session:
-   python play.py
-3. Enter your moves in Standard Algebraic Notation (e4, Nf3, O-O) or UCI notation (e2e4, g1f3).
-
----
-
-### B. AI vs. Stockfish Benchmark (play_stockfish.py)
-
-1. Download the Stockfish UCI binary (https://stockfishchess.org/download/).
-2. Open chess_ai/play_stockfish.py and configure paths:
-   MODEL_FILENAME = "kotbc_DATAdata_E100_BS64_LR0.001_18_08_2026_21_30_00.pth"
-   STOCKFISH_PATH = "C:/path/to/stockfish/stockfish-windows-x86-64-avx2.exe"
-3. Run the automated match series (defaults to 10 games):
-   python play_stockfish.py
-
----
-
-## 6. Repository Layout
-
+```sh
+python -m venv .venv
+# Linux/macOS:
+source .venv/bin/activate
+# Windows PowerShell:
+# .venv\Scripts\Activate.ps1
+# Optional CPU-only PyTorch install; see pytorch.org for platform-specific options.
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -e ".[dev]"
 ```
+
+CPU inference and training work without an accelerator. On supported Windows/Python versions, install the optional DirectML backend with:
+
+```sh
+python -m pip install -e ".[directml]"
+```
+
+The `auto` training device prefers DirectML when installed, then CUDA, then CPU. Choose `--device cpu`, `--device cuda`, or `--device directml` to request a specific backend.
+
+## Prepare PGNs
+
+Put `.pgn` files anywhere under a data directory; nested folders are searched recursively. Games without a decisive or drawn result are ignored. The repository ignores local PGNs and model checkpoints.
+
+```text
+data/
+├── lichess/
+│   └── games.pgn
+└── tournament.pgn
+```
+
+## Train
+
+```sh
+python -m chess_ai train --data data --epochs 20 --batch-size 64 \
+  --learning-rate 0.001 --validation-fraction 0.1 --seed 42 \
+  --output models/kotbc.pt --device auto
+```
+
+The default checkpoint path is timestamped under `models/`. Checkpoints store CPU weights and training metadata. Older 12-plane checkpoints are accepted: their first-layer weights are expanded for the added state planes and remapped from the old transposed square layout. The prior model's `BCEWithLogitsLoss` was compatible with its raw-logit output, but its training data used the faulty square layout; retraining is recommended.
+
+Training reports per-epoch training and validation loss and saves the weights from the best validation epoch. An empty train or validation split is reported as an error rather than silently proceeding.
+
+## Play
+
+```sh
+python -m chess_ai play --model models/kotbc.pt --color black --depth 2
+```
+
+The default lets a person play White. Enter SAN (`Nf3`) or UCI (`g1f3`) moves; illegal moves are rejected. Use `--color white` to reverse sides. Search depth must be at least one.
+
+The legacy script entry points are also retained:
+
+```sh
+python chess_ai/train.py --data data
+python chess_ai/play.py --model models/kotbc.pt
+python chess_ai/play_stockfish.py --model models/kotbc.pt --stockfish /path/to/stockfish
+```
+
+## Benchmark against Stockfish
+
+Install Stockfish separately, then run:
+
+```sh
+python -m chess_ai benchmark --model models/kotbc.pt \
+  --stockfish /path/to/stockfish --games 10 --depth 1 --stockfish-time 0.1
+```
+
+The AI alternates colors across games and the UCI engine is shut down even if a game fails. The summary includes the AI's wins, draws, losses, and fractional score; it does not calculate Elo or confidence intervals.
+
+Every benchmark game is written to PGN. By default the run creates a timestamped file under `games/`; use `--pgn-output path/to/results.pgn` to choose another destination.
+
+## Tests
+
+```sh
+python -m pytest
+```
+
+Tests cover square orientation and state planes, result labels, logits/checkpoints (including legacy migration), recursive PGN reading and game splits, search terminal handling, legal move input, and a short training loop.
+
+## Repository layout
+
+```text
 kotbc/
-├── .gitignore              # Ignores .pgn datasets, .pth weights, and caches
-├── requirements.txt        # Runtime dependencies (chess, numpy, torch-directml)
-├── README.md               # Technical overview & execution manual
-├── logo.jpg                # Project branding
-└── chess_ai/
-    ├── data/               # Local directory for raw .pgn archives
-    ├── models/             # Target output folder for serialized .pth weights
-    ├── train.py            # Dataset parser, network architecture, and training pipeline
-    ├── play.py             # Interactive CLI interface for Human vs. AI games
-    └── play_stockfish.py   # Benchmark script for automated games against Stockfish
+├── chess_ai/
+│   ├── data.py          # Streaming PGN iterable dataset
+│   ├── encoding.py      # Board and result representation
+│   ├── model.py         # Value network and checkpoint migration
+│   ├── search.py        # Alpha-beta and quiescence search
+│   ├── training.py      # Device, reproducibility, training loop
+│   ├── cli.py           # train / play / benchmark commands
+│   ├── train.py         # Legacy-compatible training entry point
+│   ├── play.py          # Legacy-compatible play entry point
+│   └── play_stockfish.py
+├── tests/
+├── pyproject.toml
+└── README.md
 ```
